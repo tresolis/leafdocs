@@ -21,6 +21,7 @@ const { values: args, positionals } = parseArgs({
     pages: { type: 'string', short: 'p' },
     out:   { type: 'string', short: 'o' },
     page:  { type: 'string', short: 'g' },
+    'api-path': { type: 'string' },
   },
   allowPositionals: true,
   strict: false,
@@ -113,7 +114,7 @@ function parseHeader() {
   for (const m of body.matchAll(/\[([^\]]+)\]\(([^)]+)\)/g)) {
     sections.push({ label: m[1], slug: m[2] });
   }
-  return { siteTitle: meta.title || 'Documentation', sections };
+  return { siteTitle: meta.title || 'Documentation', sections, apiPath: meta.apiPath };
 }
 
 // ── Parse footer.md ──────────────────────────────────────────────────────────
@@ -217,7 +218,7 @@ function renderHeader({ siteTitle, sections, allPages, apiSpecs, activeSection, 
   }).join('');
 
   const apiLink = apiSpecs.length
-    ? `<a href="${prefix}api/${apiSpecs[0].slug}.html" class="hdr-link${activeSection === '__api__' ? ' active' : ''}">API</a>`
+    ? `<a href="${prefix}${API_PATH}/${apiSpecs[0].slug}.html" class="hdr-link${activeSection === '__api__' ? ' active' : ''}">API</a>`
     : '';
 
   return `<header class="site-hdr">
@@ -384,12 +385,12 @@ ${cssLinks}
 
 function buildApiSection(siteTitle, sections, allPages, apiSpecs, cssFiles) {
   if (!apiSpecs.length) return;
-  mkdirSync(join(OUT_DIR, 'api'), { recursive: true });
+  mkdirSync(join(OUT_DIR, API_PATH), { recursive: true });
   copyDir(OPENAPI_DIR, join(OUT_DIR, 'openapi'));
   for (const spec of apiSpecs) {
     const html = renderApiPage({ siteTitle, sections, allPages, apiSpecs, spec, cssFiles });
-    writeFileSync(join(OUT_DIR, 'api', `${spec.slug}.html`), html);
-    console.log(`  ✓ api/${spec.slug}.html`);
+    writeFileSync(join(OUT_DIR, API_PATH, `${spec.slug}.html`), html);
+    console.log(`  ✓ ${API_PATH}/${spec.slug}.html`);
   }
 }
 
@@ -408,7 +409,17 @@ function copyDir(src, dest) {
 
 console.log('\n📄 Building docs…\n');
 
-const { siteTitle, sections } = parseHeader();
+const { siteTitle, sections, apiPath } = parseHeader();
+// Output folder for API pages: --api-path flag > header.md `apiPath` > default
+const API_PATH = (args['api-path'] ?? apiPath ?? 'api-reference').replace(/^\/+|\/+$/g, '') || 'api-reference';
+if (!/^[\w.-]+$/.test(API_PATH)) {
+  console.error(`✗ Invalid apiPath "${API_PATH}": use a single folder name (letters, digits, "-", "_", ".")`);
+  process.exit(1);
+}
+if (sections.some(s => s.slug === API_PATH)) {
+  console.error(`✗ apiPath "${API_PATH}" clashes with a section of the same name in header.md — set a different apiPath`);
+  process.exit(1);
+}
 const footer    = parseFooter();
 const allPages  = collectPages(sections);
 const apiSpecs  = collectApiSpecs();

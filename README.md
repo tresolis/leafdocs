@@ -43,7 +43,7 @@ docs/
     getting-started/
       01-intro.md           # → /getting-started/intro.html
       02-installation.md
-    api-reference/
+    guides/
       01-overview.md
   css/
     custom.css              # Tailwind + custom styles
@@ -74,13 +74,16 @@ export default leafdocs({
 ```markdown
 ---
 title: My Docs
+apiPath: api-reference
 ---
 
 [Getting Started](getting-started)
-[API Reference](api-reference)
+[Guides](guides)
 ```
 
 Link order = nav order.
+
+`apiPath` sets where the OpenAPI reference pages are written (`dist/<apiPath>/<spec>.html`). It defaults to `api-reference`, must be a single folder name, and must not match a section slug. The CLI flag `--api-path <name>` overrides it.
 
 ## `footer.md` — site footer
 
