@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import {copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync} from 'fs';
-import {dirname, join, resolve} from 'path';
+import {basename, dirname, join, relative, resolve, sep} from 'path';
 import {fileURLToPath} from 'url';
 import {parseArgs} from 'node:util';
 import {marked} from 'marked';
@@ -98,11 +98,44 @@ renderer.heading = function ({ text, depth }) {
 };
 marked.use({ renderer });
 
-// ── Fix relative paths in rendered HTML for section pages (depth 1) ──────────
-function fixRelativePaths(html) {
-  return html
-    .replace(/src="(?!https?:\/\/|\/|\.\.\/)(.*?)"/g, 'src="../$1"')
-    .replace(/href="(?!https?:\/\/|\/|\.\.\/|#)(.*?)"/g, 'href="../$1"');
+// ── Rewrite relative links in rendered HTML ──────────────────────────────────
+// - `.md` links are resolved against the source file and pointed at the
+//   generated page (NN- prefix and .md extension removed).
+// - On a section page, a link to a sibling page (`users.html`) is kept as is;
+//   any other relative link is taken as relative to the site root and gets `../`.
+
+const toUrl = p => p.split(sep).join('/');
+
+function mdTargetToOut(target) {
+  if (target === join(PAGES_DIR, 'index.md')) return join(OUT_DIR, 'index.html');
+  const page = allPages.find(p => join(PAGES_DIR, p.section, p.file) === target);
+  if (page) return join(OUT_DIR, page.section, `${page.urlSlug}.html`);
+  const rel = relative(PAGES_DIR, target);
+  console.warn(`  ⚠ link to unknown page: ${toUrl(rel)}`);
+  return join(OUT_DIR, dirname(rel), basename(rel).replace(/^\d+-/, '').replace(/\.md$/, '.html'));
+}
+
+function rewriteLinks(html, srcFile, outFile) {
+  const srcDir = dirname(srcFile);
+  const outDir = dirname(outFile);
+  const atRoot = outDir === OUT_DIR;
+  const siblings = new Set(allPages
+    .filter(p => join(OUT_DIR, p.section) === outDir)
+    .map(p => join(outDir, `${p.urlSlug}.html`)));
+
+  return html.replace(/\b(href|src)="([^"]*)"/g, (all, attr, url) => {
+    if (!url || /^([a-z][a-z\d+.-]*:|\/|#)/i.test(url)) return all;
+    const [, path, suffix] = url.match(/^([^?#]*)(.*)$/);
+    let decoded;
+    try { decoded = decodeURI(path); } catch { decoded = path; }
+
+    if (attr === 'href' && /\.md$/i.test(decoded)) {
+      const out = toUrl(relative(outDir, mdTargetToOut(resolve(srcDir, decoded))));
+      return `${attr}="${encodeURI(out)}${suffix}"`;
+    }
+    if (atRoot || path.startsWith('../') || siblings.has(resolve(outDir, decoded))) return all;
+    return `${attr}="../${url.replace(/^\.\//, '')}"`;
+  });
 }
 
 // ── Parse header.md → site title + ordered sections ──────────────────────────
@@ -372,7 +405,7 @@ ${cssLinks}
   ${header}
   <div class="index-hero">
     <div class="index-container">
-      <article class="prose">${marked(body)}</article>
+      <article class="prose">${rewriteLinks(marked(body), join(PAGES_DIR, 'index.md'), join(OUT_DIR, 'index.html'))}</article>
     </div>
   </div>
   ${footer ? `<footer class="site-ftr"><div class="ftr-wrap">${footer}</div></footer>` : ''}
@@ -438,7 +471,8 @@ if (args.page) {
 
   const sectionPages = allPages.filter(p => p.section === page.section);
   const i = sectionPages.findIndex(p => p.file === page.file);
-  const html = fixRelativePaths(marked(page.body));
+  const html = rewriteLinks(marked(page.body),
+    join(PAGES_DIR, page.section, page.file), join(OUT_DIR, page.section, `${page.urlSlug}.html`));
   const toc = extractToc(html);
 
   mkdirSync(join(OUT_DIR, page.section), { recursive: true });
@@ -478,7 +512,8 @@ for (const section of sections) {
 
   for (let i = 0; i < sectionPages.length; i++) {
     const page = sectionPages[i];
-    const html = fixRelativePaths(marked(page.body));
+    const html = rewriteLinks(marked(page.body),
+      join(PAGES_DIR, section.slug, page.file), join(OUT_DIR, section.slug, `${page.urlSlug}.html`));
     const toc = extractToc(html);
 
     writeFileSync(join(OUT_DIR, section.slug, `${page.urlSlug}.html`), renderPage({
